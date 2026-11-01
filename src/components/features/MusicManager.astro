@@ -411,6 +411,13 @@ const managerConfigStr = JSON.stringify({
                 await fetchMetingData();
             } else if (config.mode === 'local') {
                 state.playlist = config.localPlaylist || [];
+                try {
+                    const response = await fetch('/api/blog/site-settings');
+                    if (response.ok) {
+                        const settings = await response.json();
+                        if (Array.isArray(settings.music)) state.playlist = state.playlist.concat(settings.music.map(song => ({ name: song.name, artist: '我想要静静', url: song.url })));
+                    }
+                } catch { /* Keep the bundled playlist if settings are unavailable. */ }
             }
 
             if (state.playlist.length > 0) {

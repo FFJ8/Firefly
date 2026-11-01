@@ -12,6 +12,7 @@ export interface Statement {
 export interface BlogEnv {
 	ASSETS: { fetch(request: Request): Promise<Response> };
 	BLOG_DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
+	SITE_MEDIA?: { put(key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<unknown>; get(key: string, options?: { range: Headers }): Promise<{ body: ReadableStream; size: number; range?: { offset: number; length: number }; httpMetadata?: { contentType?: string } } | null> };
 	BLOG_ADMIN_CREDENTIAL: string;
 }
 const cookieName = "__Host-firefly_admin";
@@ -126,6 +127,50 @@ export async function handleBlog(request: Request, env: BlogEnv): Promise<Respon
 			return json({ error: "请求来源无效" }, 403);
 		}
 		if (path === "/api/blog/session" && request.method === "GET") return json({ admin: await isAdmin(request, env) });
+		if (path === "/api/blog/site-settings" && request.method === "GET") {
+			const row = await env.BLOG_DB.prepare("SELECT settings FROM site_customization WHERE id = 1").first<{ settings: string }>();
+			return json(row ? JSON.parse(row.settings) : {});
+		}
+		if (path === "/api/blog/site-settings" && request.method === "PUT") {
+			if (!(await isAdmin(request, env))) return json({ error: "请先登录站长账号" }, 401);
+			const value = await readJson(request, 20000) as Record<string, unknown>;
+			if (!value || typeof value !== "object" || Array.isArray(value)) return json({ error: "设置格式错误" }, 400);
+			const settings = {
+				title: typeof value.title === "string" ? value.title.slice(0, 100) : "",
+				subtitle: typeof value.subtitle === "string" ? value.subtitle.slice(0, 200) : "",
+				mainBackground: typeof value.mainBackground === "string" && /^\/api\/blog\/site-media\/[a-f0-9-]{36}$/.test(value.mainBackground) ? value.mainBackground : "",
+				mainType: value.mainType === "video/mp4" || value.mainType === "video/webm" ? value.mainType : "image/webp",
+				scrollBackgrounds: Array.isArray(value.scrollBackgrounds) ? value.scrollBackgrounds.filter((item): item is string => typeof item === "string" && /^\/api\/blog\/site-media\/[a-f0-9-]{36}$/.test(item)).slice(0, 30) : [],
+				interval: Math.min(30, Math.max(2, Number(value.interval) || 6)),
+				rgb: Array.isArray(value.rgb) ? value.rgb.slice(0, 3).map(item => Math.min(255, Math.max(0, Number(item) || 0))) : [255, 110, 170],
+				music: Array.isArray(value.music) ? value.music.filter((item): item is { name: string; url: string } => !!item && typeof item.name === "string" && typeof item.url === "string" && /^\/api\/blog\/site-media\/[a-f0-9-]{36}$/.test(item.url)).slice(0, 30).map(item => ({ name: item.name.slice(0, 100), url: item.url })) : [],
+			};
+			await env.BLOG_DB.prepare("INSERT INTO site_customization (id, settings, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at").bind(JSON.stringify(settings), new Date().toISOString()).run();
+			return json(settings);
+		}
+		if (path === "/api/blog/site-media" && request.method === "POST") {
+			if (!(await isAdmin(request, env))) return json({ error: "请先登录站长账号" }, 401);
+			if (!env.SITE_MEDIA) return json({ error: "请先启用 Cloudflare R2 存储" }, 503);
+			const kind = url.searchParams.get("kind");
+			const type = request.headers.get("Content-Type") || "";
+			const max = kind === "music" ? 25_000_000 : kind === "video" ? 50_000_000 : 8_000_000;
+			if (!(kind === "music" && /^audio\/(mpeg|mp4|ogg|wav)$/.test(type) || kind === "video" && /^video\/(mp4|webm)$/.test(type) || kind === "image" && /^image\/(webp|jpeg|png)$/.test(type))) return json({ error: "文件格式不支持" }, 400);
+			if (!request.body || Number(request.headers.get("Content-Length")) > max) return json({ error: "文件过大" }, 413);
+			const bytes = await request.arrayBuffer();
+			if (bytes.byteLength > max) return json({ error: "文件过大" }, 413);
+			const id = crypto.randomUUID();
+			await env.SITE_MEDIA.put(id, bytes, { httpMetadata: { contentType: type } });
+			return json({ url: `/api/blog/site-media/${id}` });
+		}
+		if (path.startsWith("/api/blog/site-media/") && request.method === "GET") {
+			const id = path.slice("/api/blog/site-media/".length);
+			if (!uuidPattern.test(id) || !env.SITE_MEDIA) return json({ error: "媒体不存在" }, 404);
+			const object = await env.SITE_MEDIA.get(id, { range: request.headers });
+			if (!object) return json({ error: "媒体不存在" }, 404);
+			const headers = new Headers({ "Content-Type": object.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes" });
+			if (object.range && request.headers.has("Range")) headers.set("Content-Range", `bytes ${object.range.offset}-${object.range.offset + object.range.length - 1}/${object.size}`);
+			return new Response(object.body, { status: headers.has("Content-Range") ? 206 : 200, headers });
+		}
 		if (path === "/api/blog/avatar" && request.method === "GET") {
 			const profile = await env.BLOG_DB.prepare("SELECT avatar FROM profile_settings WHERE id = 1").first<{ avatar: string }>();
 			return json({ avatar: profile?.avatar || null });

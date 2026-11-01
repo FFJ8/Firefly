@@ -1,0 +1,105 @@
+<dialog id="site-editor-dialog" aria-label="站点编辑">
+  <button type="button" id="site-editor-close" aria-label="关闭">×</button>
+  <section id="site-editor-login"><h2>站长登录</h2><form id="site-editor-login-form"><input id="site-editor-password" type="password" autocomplete="current-password" placeholder="管理员密码" required /><button type="submit">登录</button></form></section>
+  <section id="site-editor-settings" hidden>
+    <h2>编辑网站</h2>
+    <nav><button type="button" data-editor-tab="background">背景</button><button type="button" data-editor-tab="music">音乐</button><button type="button" data-editor-tab="banner">横幅</button><button type="button" id="site-editor-logout">退出登录</button></nav>
+    <div data-editor-page="background">
+      <label>主背景（图片或 MP4/WebM 动态壁纸）<input id="site-main-file" type="file" accept="image/webp,image/jpeg,image/png,video/mp4,video/webm" /></label>
+      <p id="site-main-name"></p>
+      <label>滚动背景（可选择多张静态图片）<input id="site-scroll-files" type="file" accept="image/webp,image/jpeg,image/png" multiple /></label>
+      <ul id="site-scroll-list"></ul>
+      <label>每张背景停留 <output id="site-interval-value">6 秒</output><input id="site-interval" type="range" min="2" max="30" value="6" /></label>
+      <fieldset><legend>网页配色 · RGB 三原色</legend><label>红 <input id="site-red" type="range" min="0" max="255" value="255" /></label><label>绿 <input id="site-green" type="range" min="0" max="255" value="110" /></label><label>蓝 <input id="site-blue" type="range" min="0" max="255" value="170" /></label><output id="site-color-preview"></output></fieldset>
+    </div>
+    <div data-editor-page="music" hidden><label>上传音乐（MP3、M4A、OGG、WAV）<input id="site-music-files" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav" multiple /></label><ul id="site-music-list"></ul></div>
+    <div data-editor-page="banner" hidden><label>第一行横幅<input id="site-title" maxlength="100" /></label><label>第二行横幅<input id="site-subtitle" maxlength="200" /></label></div>
+    <p id="site-editor-status" role="status"></p><button type="button" id="site-editor-save">保存并发布</button>
+  </section>
+</dialog>
+<style is:global>
+  #site-editor-dialog { position: fixed; inset: 0; margin: auto; width: min(92vw, 640px); max-height: 88dvh; border: 1px solid color-mix(in srgb,var(--primary) 25%,transparent); border-radius: 18px; background: var(--page-bg,#fff); color: var(--deep-text,#333); padding: 1.5rem; box-shadow: 0 24px 70px #0005; overflow: auto; }
+  #site-editor-dialog::backdrop { background: #0008; backdrop-filter: blur(4px); }
+  #site-editor-dialog h2 { font-size: 1.35rem; font-weight: 700; margin-bottom: 1rem; }
+  #site-editor-dialog nav { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+  #site-editor-dialog button { border-radius: 9px; padding: .5rem .9rem; background: color-mix(in srgb,var(--primary) 18%,transparent); color: var(--deep-text); cursor: pointer; }
+  #site-editor-dialog button:hover, #site-editor-dialog button[aria-current="page"], #site-editor-save { background: var(--primary)!important; color: white!important; }
+  #site-editor-close { float: right; font-size: 1.4rem; }
+  #site-editor-dialog label { display: block; margin: .8rem 0; font-weight: 600; }
+  #site-editor-dialog input:not([type="range"]) { display: block; width: 100%; margin-top: .4rem; padding: .55rem; border: 1px solid #9997; border-radius: 8px; background: transparent; color: inherit; }
+  #site-editor-dialog input[type="range"] { display: block; width: 100%; accent-color: var(--primary); }
+  #site-editor-dialog fieldset { border: 1px solid #9997; border-radius: 10px; padding: .75rem; }
+  #site-editor-dialog li { display: flex; justify-content: space-between; gap: .5rem; align-items: center; padding: .4rem; overflow-wrap: anywhere; }
+  #site-editor-status { min-height: 1.5rem; color: var(--primary); }
+  #site-color-preview { display: block; width: 100%; height: 20px; border-radius: 6px; }
+  #site-editor-login-form { display: flex; gap: .5rem; }
+  #site-editor-login-form input { flex: 1; min-width: 0; }
+  #site-editor-login-form button { white-space: nowrap; }
+</style>
+<script is:inline>
+(() => {
+  if (window.__siteEditorInit) return;
+  window.__siteEditorInit = true;
+  const $ = id => document.getElementById(id);
+  const dialog = $('site-editor-dialog');
+  let settings = {};
+  let admin = false;
+  let timer;
+  let scrolling = false;
+  let slide = 0;
+  const scrollSources = () => {
+    if (settings.scrollBackgrounds?.length) return settings.scrollBackgrounds;
+    const desktop = innerWidth >= 1024;
+    const slides = [...document.querySelectorAll('#banner-images-container .slide-item')].filter(item => item.classList.contains(desktop ? 'lg:block' : 'lg:hidden'));
+    return slides.map(item => item.querySelector('template')?.content.querySelector('img')?.src).filter(Boolean);
+  };
+  const message = text => { $('site-editor-status').textContent = text; };
+  const api = async (path, options) => { const response = await fetch('/api/blog/' + path, options); const data = await response.json(); if (!response.ok) throw new Error(data.error || '请求失败'); return data; };
+  const updateEntry = () => document.querySelectorAll('[data-site-editor-open]').forEach(button => {
+    button.textContent = admin ? '编辑栏 ›' : '站长登录';
+    let menu = button.parentElement.querySelector('.site-editor-submenu');
+    if (!menu) { menu = document.createElement('div'); menu.className = 'site-editor-submenu'; button.after(menu); }
+    menu.replaceChildren(); menu.hidden = !admin;
+    if (admin) for (const [tab, label] of [['background','背景'],['music','音乐'],['banner','横幅']]) {
+      const item = document.createElement('button'); item.type = 'button'; item.textContent = label + ' ›'; item.className = 'btn-regular w-full rounded-lg p-2 mt-2';
+      item.onclick = () => { dialog.showModal(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; document.querySelector(`[data-editor-tab="${tab}"]`).click(); };
+      menu.append(item);
+    }
+  });
+  const renderLists = () => {
+    for (const [id, items, field] of [['site-scroll-list', settings.scrollBackgrounds || [], 'scrollBackgrounds'], ['site-music-list', settings.music || [], 'music']]) {
+      const list = $(id); list.replaceChildren();
+      items.forEach((item, index) => { const li = document.createElement('li'); const label = document.createElement('span'); label.textContent = typeof item === 'string' ? `背景 ${index + 1}` : item.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.onclick = () => { settings[field].splice(index, 1); renderLists(); }; li.append(label, remove); list.append(li); });
+    }
+    $('site-main-name').textContent = settings.mainBackground ? '已设置主背景' : '使用默认背景';
+  };
+  const apply = () => {
+    if (Array.isArray(settings.rgb) && settings.rgb.length === 3) document.documentElement.style.setProperty('--primary', `rgb(${settings.rgb.join(',')})`);
+    const title = document.querySelector('.banner-title'); if (title && settings.title) title.textContent = settings.title;
+    const subtitle = $('banner-subtitle'); if (subtitle && settings.subtitle) { subtitle.dataset.subtitles = JSON.stringify([settings.subtitle]); subtitle.textContent = settings.subtitle; }
+    const wallpaper = $('wallpaper-wrapper'); if (!wallpaper) return;
+    let layer = $('site-custom-wallpaper');
+    if (!layer) { layer = document.createElement('div'); layer.id = 'site-custom-wallpaper'; layer.style.cssText = 'position:absolute;inset:0;z-index:6;pointer-events:none;overflow:hidden'; wallpaper.append(layer); }
+    const sources = scrollSources();
+    const src = scrolling && sources.length ? sources[slide % sources.length] : settings.mainBackground;
+    if (!src) { layer.replaceChildren(); return; }
+    const media = document.createElement(!scrolling && /video/.test(settings.mainType || '') ? 'video' : 'img');
+    media.style.cssText = 'width:100%;height:100%;object-fit:cover'; media.src = src;
+    if (media instanceof HTMLVideoElement) { media.muted = true; media.loop = true; media.autoplay = true; media.playsInline = true; media.play().catch(() => {}); }
+    layer.replaceChildren(media);
+  };
+  const fill = () => { $('site-title').value = settings.title || ''; $('site-subtitle').value = settings.subtitle || ''; $('site-interval').value = settings.interval || 6; $('site-interval-value').textContent = `${$('site-interval').value} 秒`; [0,1,2].forEach((i) => { $(['site-red','site-green','site-blue'][i]).value = settings.rgb?.[i] ?? [255,110,170][i]; }); renderLists(); };
+  const refresh = async () => { try { settings = await api('site-settings'); apply(); fill(); } catch {} try { admin = (await api('session')).admin; updateEntry(); } catch {} };
+  refresh();
+  document.addEventListener('click', event => { if (!event.target.closest?.('[data-site-editor-open]')) return; dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; message(''); });
+  $('site-editor-close').onclick = () => dialog.close();
+  $('site-editor-login-form').onsubmit = async event => { event.preventDefault(); try { await api('login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('site-editor-password').value}) }); admin = true; $('site-editor-password').value = ''; updateEntry(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; location.reload(); } catch (error) { message(error.message); } };
+  $('site-editor-logout').onclick = async () => { await api('logout',{method:'POST'}); location.reload(); };
+  document.querySelectorAll('[data-editor-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-editor-tab]').forEach(tab => tab.removeAttribute('aria-current')); button.setAttribute('aria-current','page'); document.querySelectorAll('[data-editor-page]').forEach(page => page.hidden = page.dataset.editorPage !== button.dataset.editorTab); });
+  $('site-interval').oninput = () => $('site-interval-value').textContent = `${$('site-interval').value} 秒`;
+  const upload = async (file, kind) => { const response = await fetch(`/api/blog/site-media?kind=${kind}`, {method:'POST',headers:{'Content-Type':file.type},body:file}); const data = await response.json(); if (!response.ok) throw new Error(data.error || '上传失败'); return data.url; };
+  for (const [id, kind] of [['site-main-file','main'],['site-scroll-files','image'],['site-music-files','music']]) $(id).onchange = async event => { try { for (const file of event.target.files) { message(`正在上传 ${file.name}…`); const type = kind === 'main' ? file.type.startsWith('video/') ? 'video' : 'image' : kind; const url = await upload(file, type); if (kind === 'main') { settings.mainBackground = url; settings.mainType = file.type; } else if (kind === 'image') (settings.scrollBackgrounds ||= []).push(url); else (settings.music ||= []).push({name:file.name.replace(/\.[^.]+$/,''),url}); } renderLists(); message('上传完成，请点击“保存并发布”'); } catch (error) { message(error.message); } event.target.value = ''; };
+  $('site-editor-save').onclick = async () => { try { settings.title = $('site-title').value.trim(); settings.subtitle = $('site-subtitle').value.trim(); settings.interval = Number($('site-interval').value); settings.rgb = ['site-red','site-green','site-blue'].map(id => Number($(id).value)); settings = await api('site-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)}); apply(); message('已发布到公网'); } catch(error) { message(error.message); } };
+  document.getElementById('bg-player-toggle')?.addEventListener('click', event => { if (!scrollSources().length) return; event.preventDefault(); event.stopImmediatePropagation(); scrolling = !scrolling; clearInterval(timer); slide = 0; if (scrolling) timer = setInterval(() => { slide++; apply(); }, (settings.interval || 6) * 1000); apply(); const button = event.currentTarget; const label = scrolling ? '暂停滚动背景' : '播放滚动背景'; button.setAttribute('aria-label', label); button.setAttribute('title', label); button.querySelector('.bg-player-icon-play')?.classList.toggle('hidden', scrolling); button.querySelector('.bg-player-icon-pause')?.classList.toggle('hidden', !scrolling); }, true);
+})();
+</script>

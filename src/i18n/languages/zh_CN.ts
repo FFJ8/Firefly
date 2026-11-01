@@ -515,8 +515,8 @@ export const zh_CN: Translation = {
 	[Key.passwordProtectedRss]: "本文已加密保护，请访问网站查看。",
 
 	// 背景视频播放器
-	[Key.videoPlay]: "播放背景视频",
-	[Key.videoPause]: "暂停背景视频",
+	[Key.videoPlay]: "播放滚动背景",
+	[Key.videoPause]: "暂停滚动背景",
 	[Key.videoPrev]: "上一个视频",
 	[Key.videoNext]: "下一个视频",
 	[Key.videoLoadError]: "视频加载失败",

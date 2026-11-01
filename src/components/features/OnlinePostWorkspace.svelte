@@ -207,7 +207,7 @@
 			{#if admin}
 				<button class="secondary" onclick={restoreLegacy}>恢复旧草稿</button>
 				<button class="secondary" onclick={logout}>退出登录</button>
-			{:else}<button class="secondary" onclick={showLogin}>站长登录</button>{/if}
+			{/if}
 		</div>
 	</div>
 	{#if admin}<NewPostCard onclick={() => edit()} />{/if}

@@ -92,7 +92,6 @@
 <section class="managed" aria-label={`在线${label}`}>
 	<div class="toolbar">
 		<h2>站长发布的{label}</h2>
-		{#if !admin}<button onclick={() => loginDialog.showModal()}>站长登录</button>{/if}
 	</div>
 	{#if admin}<NewPostCard {label} onclick={() => open()} />{/if}
 	{#if admin && typeof localStorage !== "undefined" && localStorage.getItem(backupKey)}<button class="draft" onclick={restore}>继续编辑本机草稿</button>{/if}

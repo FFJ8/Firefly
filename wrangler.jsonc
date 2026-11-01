@@ -18,5 +18,6 @@
 		"database_name": "firefly-articles",
 		"database_id": "d8a81570-2386-4fb2-8b9e-9aa412f19229",
 		"migrations_dir": "migrations"
-	}]
+	}],
+	"r2_buckets": [{ "binding": "SITE_MEDIA", "bucket_name": "firefly-site-media" }]
 }
