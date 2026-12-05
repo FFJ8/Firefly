@@ -12,7 +12,7 @@ export interface Statement {
 export interface BlogEnv {
 	ASSETS: { fetch(request: Request): Promise<Response> };
 	BLOG_DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
-	SITE_MEDIA?: { put(key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<unknown>; get(key: string, options?: { range: Headers }): Promise<{ body: ReadableStream; size: number; range?: { offset: number; length: number }; httpMetadata?: { contentType?: string } } | null> };
+	SITE_MEDIA?: { put(key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<unknown>; get(key: string, options?: { range: Headers }): Promise<{ body: ReadableStream; size: number; range?: { offset: number; length: number }; httpMetadata?: { contentType?: string } } | null>; list(options?: { cursor?: string; limit?: number }): Promise<{ objects: { size: number }[]; truncated: boolean; cursor?: string }> };
 	BLOG_ADMIN_CREDENTIAL: string;
 }
 const cookieName = "__Host-firefly_admin";
@@ -22,6 +22,29 @@ const sessionDuration = 7 * 24 * 60 * 60;
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const contentKinds = new Set(["dynamic", "project", "gallery"]);
 const webpPattern = /^data:image\/webp;base64,([A-Za-z0-9+/]+={0,2})$/;
+
+// Conservative website limits: 80% of the Standard R2 monthly free allowances.
+const R2_LIMITS = { bytes: 8_000_000_000, writes: 800_000, reads: 8_000_000 };
+async function reserveMediaUsage(env: BlogEnv, admin: boolean, writeBytes?: number): Promise<boolean> {
+	const month = new Date().toISOString().slice(0, 7);
+	const db = env.BLOG_DB;
+	const current = await db.prepare("SELECT month FROM r2_media_quota WHERE month = ?").bind(month).first();
+	if (!current) {
+		let bytes = 0, writes = 0, cursor: string | undefined;
+		do {
+			const result = await env.SITE_MEDIA!.list({ cursor, limit: 1000 });
+			writes++;
+			for (const object of result.objects) bytes += object.size;
+			cursor = result.truncated ? result.cursor : undefined;
+		} while (cursor);
+		await db.prepare("INSERT OR IGNORE INTO r2_media_quota (month, bytes, writes) VALUES (?, ?, ?)").bind(month, bytes, writes).run();
+	}
+	const read = writeBytes === undefined ? 1 : 0;
+	const write = writeBytes === undefined ? 0 : 1;
+	const updated = await db.prepare("UPDATE r2_media_quota SET reads = reads + ?, writes = writes + ?, bytes = bytes + ? WHERE month = ? AND (? = 1 OR (reads < ? AND writes < ? AND bytes < ?))")
+		.bind(read, write, writeBytes ?? 0, month, admin ? 1 : 0, R2_LIMITS.reads, R2_LIMITS.writes, R2_LIMITS.bytes).run();
+	return updated.meta.changes === 1;
+}
 
 function webpBytes(data: unknown, maxBytes: number): Uint8Array | null {
 	if (typeof data !== "string") return null;
@@ -159,15 +182,17 @@ export async function handleBlog(request: Request, env: BlogEnv): Promise<Respon
 			const bytes = await request.arrayBuffer();
 			if (bytes.byteLength > max) return json({ error: "文件过大" }, 413);
 			const id = crypto.randomUUID();
+			await reserveMediaUsage(env, true, bytes.byteLength);
 			await env.SITE_MEDIA.put(id, bytes, { httpMetadata: { contentType: type } });
 			return json({ url: `/api/blog/site-media/${id}` });
 		}
 		if (path.startsWith("/api/blog/site-media/") && request.method === "GET") {
 			const id = path.slice("/api/blog/site-media/".length);
 			if (!uuidPattern.test(id) || !env.SITE_MEDIA) return json({ error: "媒体不存在" }, 404);
+			if (!(await reserveMediaUsage(env, await isAdmin(request, env)))) return json({ error: "本站 R2 免费额度已达到 80%，媒体暂时仅对站长开放" }, 403);
 			const object = await env.SITE_MEDIA.get(id, { range: request.headers });
 			if (!object) return json({ error: "媒体不存在" }, 404);
-			const headers = new Headers({ "Content-Type": object.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes" });
+			const headers = new Headers({ "Content-Type": object.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes" });
 			if (object.range && request.headers.has("Range")) headers.set("Content-Range", `bytes ${object.range.offset}-${object.range.offset + object.range.length - 1}/${object.size}`);
 			return new Response(object.body, { status: headers.has("Content-Range") ? 206 : 200, headers });
 		}
