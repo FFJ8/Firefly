@@ -12,6 +12,7 @@ test("online articles enforce owner authentication and preserve edits", async ()
 	database.exec(readFileSync(new URL("../migrations/0003_article_organization.sql", import.meta.url), "utf8"));
 	database.exec(readFileSync(new URL("../migrations/0004_managed_content.sql", import.meta.url), "utf8"));
 	database.exec(readFileSync(new URL("../migrations/0005_announcement.sql", import.meta.url), "utf8"));
+	database.exec(readFileSync(new URL("../migrations/0007_r2_quota.sql", import.meta.url), "utf8"));
 	const password = "local-test-password-only";
 	const salt = "test-salt";
 	class Query implements Statement {
@@ -26,6 +27,7 @@ test("online articles enforce owner authentication and preserve edits", async ()
 		BLOG_ADMIN_CREDENTIAL: JSON.stringify({salt,hash:pbkdf2Sync(password,salt,100000,32,"sha256").toString("hex")}),
 		BLOG_DB: {prepare: (sql) => new Query(sql), batch: (statements) => Promise.all(statements.map((statement) => statement.run()))},
 		ASSETS: {fetch: async () => new Response("asset")},
+		MEDIA_RATE_LIMITER: {limit: async () => ({success: true})},
 	};
 	let cookie = "";
 	const request = (path: string, method = "GET", data?: unknown, authorized = true, origin = "https://wxyjj.top") => handleBlog(new Request(`https://wxyjj.top/api/blog/${path}`, {
@@ -42,6 +44,17 @@ test("online articles enforce owner authentication and preserve edits", async ()
 		assert.equal(loggedIn.status,200); cookie=loggedIn.headers.get("Set-Cookie")!.split(";")[0];
 		assert.match(loggedIn.headers.get("Set-Cookie")!,/HttpOnly; Secure; SameSite=Strict/);
 		assert.deepEqual(await (await request("session")).json(),{admin:true});
+		let mediaReads = 0;
+		let limiterCalls = 0;
+		env.MEDIA_RATE_LIMITER = {limit: async ({key}) => { assert.equal(key, "127.0.0.1"); limiterCalls++; return {success: false}; }};
+		env.SITE_MEDIA = {put: async () => {}, list: async () => ({objects: [], truncated: false}), get: async () => { mediaReads++; return null; }};
+		const blocked = await request(`site-media/${id}`, "GET", undefined, false);
+		assert.equal(blocked.status, 429);
+		assert.equal(blocked.headers.get("Retry-After"), "60");
+		assert.equal(mediaReads, 0);
+		assert.equal((await request(`site-media/${id}`)).status, 404);
+		assert.equal(mediaReads, 1);
+		assert.equal(limiterCalls, 1);
 		const avatar = "data:image/webp;base64," + Buffer.from("RIFF1234WEBP1234").toString("base64");
 		assert.equal((await request("avatar", "PUT", {avatar}, false)).status, 401);
 		assert.equal((await request("avatar", "PUT", {avatar}, true, "https://evil.example")).status, 403);

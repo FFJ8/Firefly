@@ -14,6 +14,7 @@ export interface BlogEnv {
 	BLOG_DB: { prepare(sql: string): Statement; batch(statements: Statement[]): Promise<unknown> };
 	SITE_MEDIA?: { put(key: string, value: ArrayBuffer, options: { httpMetadata: { contentType: string } }): Promise<unknown>; get(key: string, options?: { range: Headers }): Promise<{ body: ReadableStream; size: number; range?: { offset: number; length: number }; httpMetadata?: { contentType?: string } } | null>; list(options?: { cursor?: string; limit?: number }): Promise<{ objects: { size: number }[]; truncated: boolean; cursor?: string }> };
 	BLOG_ADMIN_CREDENTIAL: string;
+	MEDIA_RATE_LIMITER: { limit(options: { key: string }): Promise<{ success: boolean }> };
 }
 const cookieName = "__Host-firefly_admin";
 const encoder = new TextEncoder();
@@ -189,7 +190,13 @@ export async function handleBlog(request: Request, env: BlogEnv): Promise<Respon
 		if (path.startsWith("/api/blog/site-media/") && request.method === "GET") {
 			const id = path.slice("/api/blog/site-media/".length);
 			if (!uuidPattern.test(id) || !env.SITE_MEDIA) return json({ error: "媒体不存在" }, 404);
-			if (!(await reserveMediaUsage(env, await isAdmin(request, env)))) return json({ error: "本站 R2 免费额度已达到 80%，媒体暂时仅对站长开放" }, 403);
+			const admin = await isAdmin(request, env);
+			if (!admin) {
+				const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+				const { success } = await env.MEDIA_RATE_LIMITER.limit({ key: ip });
+				if (!success) return json({ error: "媒体请求过于频繁，请稍后重试" }, 429, { "Retry-After": "60" });
+			}
+			if (!(await reserveMediaUsage(env, admin))) return json({ error: "本站 R2 免费额度已达到 80%，媒体暂时仅对站长开放" }, 403);
 			const object = await env.SITE_MEDIA.get(id, { range: request.headers });
 			if (!object) return json({ error: "媒体不存在" }, 404);
 			const headers = new Headers({ "Content-Type": object.httpMetadata?.contentType || "application/octet-stream", "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Accept-Ranges": "bytes" });
