@@ -1,6 +1,6 @@
 <dialog id="site-editor-dialog" aria-label="站点编辑">
   <button type="button" id="site-editor-close" aria-label="关闭">×</button>
-  <section id="site-editor-login"><h2>站长登录</h2><form id="site-editor-login-form"><input id="site-editor-password" type="password" autocomplete="current-password" placeholder="管理员密码" required /><button type="submit">登录</button></form></section>
+  <section id="site-editor-login"><h2>站长登录</h2><form id="site-editor-login-form"><input id="site-editor-password" type="password" autocomplete="current-password" placeholder="管理员密码" required /><button type="submit">登录</button></form><p id="site-editor-login-status" role="alert"></p></section>
   <section id="site-editor-settings" hidden>
     <h2>编辑网站</h2>
     <nav><button type="button" data-editor-tab="background">背景</button><button type="button" data-editor-tab="music">音乐</button><button type="button" data-editor-tab="banner">横幅</button><button type="button" id="site-editor-logout">退出登录</button></nav>
@@ -33,6 +33,7 @@
   #site-editor-login-form { display: flex; gap: .5rem; }
   #site-editor-login-form input { flex: 1; min-width: 0; }
   #site-editor-login-form button { white-space: nowrap; }
+  .site-editor-entry[hidden] { display: none !important; }
 </style>
 <script is:inline>
 (() => {
@@ -54,7 +55,8 @@
   const message = text => { $('site-editor-status').textContent = text; };
   const api = async (path, options) => { const response = await fetch('/api/blog/' + path, options); const data = await response.json(); if (!response.ok) throw new Error(data.error || '请求失败'); return data; };
   const updateEntry = () => document.querySelectorAll('[data-site-editor-open]').forEach(button => {
-    button.textContent = admin ? '编辑栏 ›' : '站长登录';
+    button.parentElement.hidden = !admin;
+    button.textContent = '编辑栏 ›';
     let menu = button.parentElement.querySelector('.site-editor-submenu');
     if (!menu) { menu = document.createElement('div'); menu.className = 'site-editor-submenu'; button.after(menu); }
     menu.replaceChildren(); menu.hidden = !admin;
@@ -88,9 +90,11 @@
   const fill = () => { $('site-title').value = settings.title || ''; $('site-subtitle').value = settings.subtitle || ''; $('site-interval').value = settings.interval || 6; $('site-interval-value').textContent = `${$('site-interval').value} 秒`; renderLists(); };
   const refresh = async () => { try { settings = await api('site-settings'); apply(); fill(); } catch {} try { admin = (await api('session')).admin; updateEntry(); } catch {} };
   refresh();
-  document.addEventListener('click', event => { if (!event.target.closest?.('[data-site-editor-open]')) return; dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; message(''); });
+  const openEditor = () => { if (!dialog.open) dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; $('site-editor-login-status').textContent = ''; message(''); if (!admin) $('site-editor-password').focus(); };
+  window.addEventListener('site-editor-login-request', openEditor);
+  document.addEventListener('click', event => { if (admin && event.target.closest?.('[data-site-editor-open]')) openEditor(); });
   $('site-editor-close').onclick = () => dialog.close();
-  $('site-editor-login-form').onsubmit = async event => { event.preventDefault(); try { await api('login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('site-editor-password').value}) }); admin = true; $('site-editor-password').value = ''; updateEntry(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; location.reload(); } catch (error) { message(error.message); } };
+  $('site-editor-login-form').onsubmit = async event => { event.preventDefault(); try { await api('login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('site-editor-password').value}) }); admin = true; $('site-editor-password').value = ''; updateEntry(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; location.reload(); } catch (error) { $('site-editor-login-status').textContent = error.message; } };
   $('site-editor-logout').onclick = async () => { await api('logout',{method:'POST'}); location.reload(); };
   document.querySelectorAll('[data-editor-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-editor-tab]').forEach(tab => tab.removeAttribute('aria-current')); button.setAttribute('aria-current','page'); document.querySelectorAll('[data-editor-page]').forEach(page => page.hidden = page.dataset.editorPage !== button.dataset.editorTab); });
   $('site-interval').oninput = () => $('site-interval-value').textContent = `${$('site-interval').value} 秒`;
