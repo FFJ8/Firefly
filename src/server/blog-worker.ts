@@ -166,7 +166,6 @@ export async function handleBlog(request: Request, env: BlogEnv): Promise<Respon
 				mainType: value.mainType === "video/mp4" || value.mainType === "video/webm" ? value.mainType : "image/webp",
 				scrollBackgrounds: Array.isArray(value.scrollBackgrounds) ? value.scrollBackgrounds.filter((item): item is string => typeof item === "string" && /^\/api\/blog\/site-media\/[a-f0-9-]{36}$/.test(item)).slice(0, 30) : [],
 				interval: Math.min(30, Math.max(2, Number(value.interval) || 6)),
-				rgb: Array.isArray(value.rgb) ? value.rgb.slice(0, 3).map(item => Math.min(255, Math.max(0, Number(item) || 0))) : [255, 110, 170],
 				music: Array.isArray(value.music) ? value.music.filter((item): item is { name: string; url: string } => !!item && typeof item.name === "string" && typeof item.url === "string" && /^\/api\/blog\/site-media\/[a-f0-9-]{36}$/.test(item.url)).slice(0, 30).map(item => ({ name: item.name.slice(0, 100), url: item.url })) : [],
 			};
 			await env.BLOG_DB.prepare("INSERT INTO site_customization (id, settings, updated_at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at").bind(JSON.stringify(settings), new Date().toISOString()).run();
