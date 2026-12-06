@@ -247,7 +247,14 @@ const chronicleGroups = [
 					)}
 				</>
 			)}
-			{side === "left" && <div class="site-editor-entry card-base p-3 mt-4" hidden><button type="button" data-site-editor-open class="btn-regular w-full rounded-lg p-2 font-bold">编辑栏 ›</button></div>}
+			{side === "left" && <div class="site-editor-entry card-base p-3 mt-4" hidden>
+				<button type="button" data-site-editor-open aria-expanded="false" class="btn-regular w-full rounded-lg p-2 font-bold">编辑 <span aria-hidden="true">›</span></button>
+				<div class="site-editor-submenu" hidden>
+					<button type="button" data-site-editor-section="background" class="btn-regular w-full rounded-lg p-2 mt-2">背景</button>
+					<button type="button" data-site-editor-section="music" class="btn-regular w-full rounded-lg p-2 mt-2">音乐</button>
+					<button type="button" data-site-editor-section="banner" class="btn-regular w-full rounded-lg p-2 mt-2">横幅</button>
+				</div>
+			</div>}
 		</div>
 	)
 )}

@@ -33,7 +33,9 @@
   #site-editor-login-form { display: flex; gap: .5rem; }
   #site-editor-login-form input { flex: 1; min-width: 0; }
   #site-editor-login-form button { white-space: nowrap; }
-  .site-editor-entry[hidden] { display: none !important; }
+  .site-editor-entry[hidden], .site-editor-submenu[hidden] { display: none !important; }
+  [data-site-editor-open] span { display: inline-block; transition: transform .2s; }
+  [data-site-editor-open][aria-expanded="true"] span { transform: rotate(90deg); }
 </style>
 <script is:inline>
 (() => {
@@ -54,18 +56,12 @@
   };
   const message = text => { $('site-editor-status').textContent = text; };
   const api = async (path, options) => { const response = await fetch('/api/blog/' + path, options); const data = await response.json(); if (!response.ok) throw new Error(data.error || '请求失败'); return data; };
-  const updateEntry = () => document.querySelectorAll('[data-site-editor-open]').forEach(button => {
-    button.parentElement.hidden = !admin;
-    button.textContent = '编辑栏 ›';
-    let menu = button.parentElement.querySelector('.site-editor-submenu');
-    if (!menu) { menu = document.createElement('div'); menu.className = 'site-editor-submenu'; button.after(menu); }
-    menu.replaceChildren(); menu.hidden = !admin;
-    if (admin) for (const [tab, label] of [['background','背景'],['music','音乐'],['banner','横幅']]) {
-      const item = document.createElement('button'); item.type = 'button'; item.textContent = label + ' ›'; item.className = 'btn-regular w-full rounded-lg p-2 mt-2';
-      item.onclick = () => { dialog.showModal(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; document.querySelector(`[data-editor-tab="${tab}"]`).click(); };
-      menu.append(item);
-    }
-  });
+  const setMenu = (entry, open) => {
+    entry.querySelector('.site-editor-submenu').hidden = !open;
+    entry.querySelector('[data-site-editor-open]').setAttribute('aria-expanded', String(open));
+  };
+  const closeMenus = () => document.querySelectorAll('.site-editor-entry').forEach(entry => setMenu(entry, false));
+  const updateEntry = () => document.querySelectorAll('.site-editor-entry').forEach(entry => { entry.hidden = !admin; setMenu(entry, false); });
   const renderLists = () => {
     for (const [id, items, field] of [['site-scroll-list', settings.scrollBackgrounds || [], 'scrollBackgrounds'], ['site-music-list', settings.music || [], 'music']]) {
       const list = $(id); list.replaceChildren();
@@ -92,7 +88,18 @@
   refresh();
   const openEditor = () => { if (!dialog.open) dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; $('site-editor-login-status').textContent = ''; message(''); if (!admin) $('site-editor-password').focus(); };
   window.addEventListener('site-editor-login-request', openEditor);
-  document.addEventListener('click', event => { if (admin && event.target.closest?.('[data-site-editor-open]')) openEditor(); });
+  document.addEventListener('click', event => {
+    if (!admin) return;
+    const entry = event.target.closest?.('.site-editor-entry');
+    if (!entry) { closeMenus(); return; }
+    if (event.target.closest('[data-site-editor-open]')) {
+      const open = entry.querySelector('.site-editor-submenu').hidden;
+      closeMenus(); setMenu(entry, open); return;
+    }
+    const section = event.target.closest('[data-site-editor-section]');
+    if (section) { closeMenus(); openEditor(); document.querySelector(`[data-editor-tab="${section.dataset.siteEditorSection}"]`).click(); }
+  });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeMenus(); });
   $('site-editor-close').onclick = () => dialog.close();
   $('site-editor-login-form').onsubmit = async event => { event.preventDefault(); try { await api('login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('site-editor-password').value}) }); admin = true; $('site-editor-password').value = ''; updateEntry(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; location.reload(); } catch (error) { $('site-editor-login-status').textContent = error.message; } };
   $('site-editor-logout').onclick = async () => { await api('logout',{method:'POST'}); location.reload(); };
