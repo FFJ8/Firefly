@@ -58,6 +58,8 @@ const bundledMusicNames = musicPlayerConfig.mode === "local" ? musicPlayerConfig
   let timer;
   let scrolling = false;
   let slide = 0;
+  let wallpaperRequest = 0;
+  let pendingSlide = false;
   const scrollSources = () => {
     if (settings.scrollBackgrounds?.length) return settings.scrollBackgrounds;
     const desktop = innerWidth >= 1024;
@@ -108,18 +110,29 @@ const bundledMusicNames = musicPlayerConfig.mode === "local" ? musicPlayerConfig
     (settings.music || []).forEach((item, index) => { const li = document.createElement('li'); const label = document.createElement('span'); label.textContent = item.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.onclick = () => { settings.music.splice(index, 1); renderLists(); }; li.append(label, remove); music.append(li); });
     $('site-main-name').textContent = settings.mainBackground ? '已设置主背景' : '使用默认背景';
   };
-  const apply = () => {
+  const apply = async () => {
     const title = document.querySelector('.banner-title'); if (title && settings.title) title.textContent = settings.title;
     const subtitle = $('banner-subtitle'); if (subtitle && settings.subtitle) { subtitle.dataset.subtitles = JSON.stringify([settings.subtitle]); subtitle.textContent = settings.subtitle; }
     const wallpaper = $('wallpaper-wrapper'); if (!wallpaper) return;
+    const request = ++wallpaperRequest;
+    pendingSlide = false;
     let layer = $('site-custom-wallpaper');
     if (!layer) { layer = document.createElement('div'); layer.id = 'site-custom-wallpaper'; layer.style.cssText = 'position:absolute;inset:0;z-index:6;pointer-events:none;overflow:hidden'; wallpaper.append(layer); }
     const sources = scrollSources();
     const src = scrolling && sources.length ? sources[slide % sources.length] : settings.mainBackground;
-    if (!src) { layer.replaceChildren(); return; }
+    if (!src) { if (!scrolling) layer.replaceChildren(); return; }
     const media = document.createElement(!scrolling && /video/.test(settings.mainType || '') ? 'video' : 'img');
     media.style.cssText = 'width:100%;height:100%;object-fit:cover'; media.src = src;
     if (media instanceof HTMLVideoElement) { media.muted = true; media.loop = true; media.autoplay = true; media.playsInline = true; media.play().catch(() => {}); }
+    else {
+      // Keep the current frame visible until the replacement is fully decoded.
+      // Otherwise the underlying main wallpaper flashes during each R2 download.
+      pendingSlide = scrolling;
+      try { await media.decode(); } catch { if (request === wallpaperRequest) pendingSlide = false; return; }
+      if (request !== wallpaperRequest) return;
+      pendingSlide = false;
+    }
+    if (request !== wallpaperRequest) return;
     layer.replaceChildren(media);
   };
   const fill = () => { $('site-title').value = settings.title || ''; $('site-subtitle').value = settings.subtitle || ''; $('site-interval').value = settings.interval || 6; $('site-interval-value').textContent = `${$('site-interval').value} 秒`; renderLists(); };
@@ -147,6 +160,6 @@ const bundledMusicNames = musicPlayerConfig.mode === "local" ? musicPlayerConfig
   const upload = async (file, kind) => { const response = await fetch(`/api/blog/site-media?kind=${kind}`, {method:'POST',headers:{'Content-Type':file.type},body:file}); const data = await response.json(); if (!response.ok) throw new Error(data.error || '上传失败'); return data.url; };
   for (const [id, kind] of [['site-main-file','main'],['site-scroll-files','image'],['site-music-files','music']]) $(id).onchange = async event => { try { for (const file of event.target.files) { message(`正在上传 ${file.name}…`); const type = kind === 'main' ? file.type.startsWith('video/') ? 'video' : 'image' : kind; const url = await upload(file, type); if (kind === 'main') { settings.mainBackground = url; settings.mainType = file.type; } else if (kind === 'image') (settings.scrollBackgrounds ||= []).push(url); else (settings.music ||= []).push({name:file.name.replace(/\.[^.]+$/,''),url}); } renderLists(); message('上传完成，请点击“保存并发布”'); } catch (error) { message(error.message); } event.target.value = ''; };
   $('site-editor-save').onclick = async () => { try { settings.title = $('site-title').value.trim(); settings.subtitle = $('site-subtitle').value.trim(); settings.interval = Number($('site-interval').value); settings = await api('site-settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(settings)}); apply(); message('已发布到公网'); } catch(error) { message(error.message); } };
-  document.getElementById('bg-player-toggle')?.addEventListener('click', event => { if (!scrollSources().length) return; event.preventDefault(); event.stopImmediatePropagation(); scrolling = !scrolling; clearInterval(timer); slide = 0; if (scrolling) timer = setInterval(() => { slide++; apply(); }, (settings.interval || 6) * 1000); apply(); const button = event.currentTarget; const label = scrolling ? '暂停滚动背景' : '播放滚动背景'; button.setAttribute('aria-label', label); button.setAttribute('title', label); button.querySelector('.bg-player-icon-play')?.classList.toggle('hidden', scrolling); button.querySelector('.bg-player-icon-pause')?.classList.toggle('hidden', !scrolling); }, true);
+  document.getElementById('bg-player-toggle')?.addEventListener('click', event => { if (!scrollSources().length) return; event.preventDefault(); event.stopImmediatePropagation(); scrolling = !scrolling; clearInterval(timer); slide = 0; if (scrolling) timer = setInterval(() => { if (pendingSlide) return; slide++; apply(); }, (settings.interval || 6) * 1000); apply(); const button = event.currentTarget; const label = scrolling ? '暂停滚动背景' : '播放滚动背景'; button.setAttribute('aria-label', label); button.setAttribute('title', label); button.querySelector('.bg-player-icon-play')?.classList.toggle('hidden', scrolling); button.querySelector('.bg-player-icon-pause')?.classList.toggle('hidden', !scrolling); }, true);
 })();
 </script>
