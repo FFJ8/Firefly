@@ -1,4 +1,8 @@
-<dialog id="site-editor-dialog" aria-label="站点编辑">
+---
+import { musicPlayerConfig } from "@/config/musicConfig";
+const bundledMusicNames = musicPlayerConfig.mode === "local" ? musicPlayerConfig.local?.playlist?.map(song => song.name) ?? [] : [];
+---
+<dialog id="site-editor-dialog" aria-label="站点编辑" data-bundled-music={JSON.stringify(bundledMusicNames)}>
   <button type="button" id="site-editor-close" aria-label="关闭">×</button>
   <section id="site-editor-login"><h2>站长登录</h2><form id="site-editor-login-form"><input id="site-editor-password" type="password" autocomplete="current-password" placeholder="管理员密码" required /><button type="submit">登录</button></form><p id="site-editor-login-status" role="alert"></p></section>
   <section id="site-editor-settings" hidden>
@@ -7,6 +11,7 @@
     <div data-editor-page="background">
       <label>主背景（图片或 MP4/WebM 动态壁纸）<input id="site-main-file" type="file" accept="image/webp,image/jpeg,image/png,video/mp4,video/webm" /></label>
       <p id="site-main-name"></p>
+      <div id="site-main-preview" class="site-media-preview"></div>
       <label>滚动背景（可选择多张静态图片）<input id="site-scroll-files" type="file" accept="image/webp,image/jpeg,image/png" multiple /></label>
       <ul id="site-scroll-list"></ul>
       <label>每张背景停留 <output id="site-interval-value">6 秒</output><input id="site-interval" type="range" min="2" max="30" value="6" /></label>
@@ -29,6 +34,11 @@
   #site-editor-dialog input[type="range"] { display: block; width: 100%; accent-color: var(--primary); }
   #site-editor-dialog fieldset { border: 1px solid #9997; border-radius: 10px; padding: .75rem; }
   #site-editor-dialog li { display: flex; justify-content: space-between; gap: .5rem; align-items: center; padding: .4rem; overflow-wrap: anywhere; }
+  #site-editor-dialog .site-preview-caption { flex: 1; min-width: 0; }
+  #site-editor-dialog .site-media-preview { display: flex; align-items: center; gap: .6rem; }
+  #site-editor-dialog .site-media-preview img, #site-editor-dialog .site-media-preview video { width: 112px; aspect-ratio: 16/9; object-fit: cover; border-radius: 8px; background: var(--btn-regular-bg); }
+  #site-editor-dialog #site-main-preview img, #site-editor-dialog #site-main-preview video { width: min(220px, 100%); }
+  #site-editor-dialog .site-preview-note { font-size: .8rem; opacity: .75; }
   #site-editor-status { min-height: 1.5rem; color: var(--primary); }
   #site-editor-login-form { display: flex; gap: .5rem; }
   #site-editor-login-form input { flex: 1; min-width: 0; }
@@ -62,11 +72,40 @@
   };
   const closeMenus = () => document.querySelectorAll('.site-editor-entry').forEach(entry => setMenu(entry, false));
   const updateEntry = () => document.querySelectorAll('.site-editor-entry').forEach(entry => { entry.hidden = !admin; setMenu(entry, false); });
+  const createPreview = (src, video = false) => {
+    const preview = document.createElement(video ? 'video' : 'img');
+    if (video) { preview.muted = true; preview.playsInline = true; preview.preload = 'metadata'; preview.src = `${src}#t=0.1`; }
+    else { preview.alt = '背景缩略图'; preview.loading = 'lazy'; preview.decoding = 'async'; preview.src = src; }
+    preview.addEventListener('error', () => { const note = document.createElement('span'); note.className = 'site-preview-note'; note.textContent = '预览暂不可用'; preview.replaceWith(note); }, { once: true });
+    return preview;
+  };
+  const defaultBackgrounds = () => {
+    const desktop = innerWidth >= 1024;
+    return [...document.querySelectorAll('#banner-images-container .slide-item')].filter(item => item.classList.contains(desktop ? 'lg:block' : 'lg:hidden')).map(item => {
+      const img = item.querySelector('template')?.content.querySelector('img') || item.querySelector('img');
+      return { src: img?.srcset?.split(',')[0]?.trim().split(/\s+/)[0] || img?.src, active: item.classList.contains('active') };
+    }).filter(item => item.src);
+  };
   const renderLists = () => {
-    for (const [id, items, field] of [['site-scroll-list', settings.scrollBackgrounds || [], 'scrollBackgrounds'], ['site-music-list', settings.music || [], 'music']]) {
-      const list = $(id); list.replaceChildren();
-      items.forEach((item, index) => { const li = document.createElement('li'); const label = document.createElement('span'); label.textContent = typeof item === 'string' ? `背景 ${index + 1}` : item.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.onclick = () => { settings[field].splice(index, 1); renderLists(); }; li.append(label, remove); list.append(li); });
-    }
+    if (!admin || !dialog.open) return;
+    const showingBackground = !dialog.querySelector('[data-editor-page="background"]').hidden;
+    const defaults = showingBackground ? defaultBackgrounds() : [];
+    const main = $('site-main-preview'); main.replaceChildren();
+    const current = settings.mainBackground || defaults.find(item => item.active)?.src || defaults[0]?.src || $('banner-images-container')?.querySelector('img')?.currentSrc;
+    if (showingBackground && current) main.append(createPreview(current, !!settings.mainBackground && /^video\//.test(settings.mainType || '')));
+    const list = $('site-scroll-list'); list.replaceChildren();
+    const custom = Array.isArray(settings.scrollBackgrounds) && settings.scrollBackgrounds.length > 0;
+    (showingBackground ? custom ? settings.scrollBackgrounds : defaults.map(item => item.src) : []).forEach((src, index) => {
+      const li = document.createElement('li'); const visual = document.createElement('div'); visual.className = 'site-media-preview';
+      const label = document.createElement('span'); label.className = 'site-preview-caption'; label.textContent = `${custom ? '背景' : '默认背景'} ${index + 1}`;
+      visual.append(createPreview(src), label); li.append(visual);
+      if (custom) { const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.onclick = () => { settings.scrollBackgrounds.splice(index, 1); renderLists(); }; li.append(remove); }
+      list.append(li);
+    });
+    const music = $('site-music-list'); music.replaceChildren();
+    const bundled = JSON.parse(dialog.dataset.bundledMusic || '[]');
+    bundled.forEach(name => { const li = document.createElement('li'); const label = document.createElement('span'); label.textContent = name; const note = document.createElement('span'); note.className = 'site-preview-note'; note.textContent = '预置音乐'; li.append(label, note); music.append(li); });
+    (settings.music || []).forEach((item, index) => { const li = document.createElement('li'); const label = document.createElement('span'); label.textContent = item.name; const remove = document.createElement('button'); remove.type = 'button'; remove.textContent = '删除'; remove.onclick = () => { settings.music.splice(index, 1); renderLists(); }; li.append(label, remove); music.append(li); });
     $('site-main-name').textContent = settings.mainBackground ? '已设置主背景' : '使用默认背景';
   };
   const apply = () => {
@@ -86,7 +125,7 @@
   const fill = () => { $('site-title').value = settings.title || ''; $('site-subtitle').value = settings.subtitle || ''; $('site-interval').value = settings.interval || 6; $('site-interval-value').textContent = `${$('site-interval').value} 秒`; renderLists(); };
   const refresh = async () => { try { settings = await api('site-settings'); apply(); fill(); } catch {} try { admin = (await api('session')).admin; updateEntry(); } catch {} };
   refresh();
-  const openEditor = () => { if (!dialog.open) dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; $('site-editor-login-status').textContent = ''; message(''); if (!admin) $('site-editor-password').focus(); };
+  const openEditor = () => { if (!dialog.open) dialog.showModal(); $('site-editor-login').hidden = admin; $('site-editor-settings').hidden = !admin; $('site-editor-login-status').textContent = ''; message(''); if (!admin) $('site-editor-password').focus(); else renderLists(); };
   window.addEventListener('site-editor-login-request', openEditor);
   document.addEventListener('click', event => {
     if (!admin) return;
@@ -103,7 +142,7 @@
   $('site-editor-close').onclick = () => dialog.close();
   $('site-editor-login-form').onsubmit = async event => { event.preventDefault(); try { await api('login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password:$('site-editor-password').value}) }); admin = true; $('site-editor-password').value = ''; updateEntry(); $('site-editor-login').hidden = true; $('site-editor-settings').hidden = false; location.reload(); } catch (error) { $('site-editor-login-status').textContent = error.message; } };
   $('site-editor-logout').onclick = async () => { await api('logout',{method:'POST'}); location.reload(); };
-  document.querySelectorAll('[data-editor-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-editor-tab]').forEach(tab => tab.removeAttribute('aria-current')); button.setAttribute('aria-current','page'); document.querySelectorAll('[data-editor-page]').forEach(page => page.hidden = page.dataset.editorPage !== button.dataset.editorTab); });
+  document.querySelectorAll('[data-editor-tab]').forEach(button => button.onclick = () => { document.querySelectorAll('[data-editor-tab]').forEach(tab => tab.removeAttribute('aria-current')); button.setAttribute('aria-current','page'); document.querySelectorAll('[data-editor-page]').forEach(page => page.hidden = page.dataset.editorPage !== button.dataset.editorTab); renderLists(); });
   $('site-interval').oninput = () => $('site-interval-value').textContent = `${$('site-interval').value} 秒`;
   const upload = async (file, kind) => { const response = await fetch(`/api/blog/site-media?kind=${kind}`, {method:'POST',headers:{'Content-Type':file.type},body:file}); const data = await response.json(); if (!response.ok) throw new Error(data.error || '上传失败'); return data.url; };
   for (const [id, kind] of [['site-main-file','main'],['site-scroll-files','image'],['site-music-files','music']]) $(id).onchange = async event => { try { for (const file of event.target.files) { message(`正在上传 ${file.name}…`); const type = kind === 'main' ? file.type.startsWith('video/') ? 'video' : 'image' : kind; const url = await upload(file, type); if (kind === 'main') { settings.mainBackground = url; settings.mainType = file.type; } else if (kind === 'image') (settings.scrollBackgrounds ||= []).push(url); else (settings.music ||= []).push({name:file.name.replace(/\.[^.]+$/,''),url}); } renderLists(); message('上传完成，请点击“保存并发布”'); } catch (error) { message(error.message); } event.target.value = ''; };
